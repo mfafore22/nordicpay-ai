@@ -21,3 +21,8 @@ faiss_index/
 # OS
 .DS_Store
 Thumbs.db
+# Never commit runtime caches (may contain customer data)
+response_cache.json
+
+# Test artifacts
+.pytest_cache/

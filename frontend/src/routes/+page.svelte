@@ -41,11 +41,10 @@
 		try {
 			const res = await sendMessage(text, selectedModel, useRag, topK);
 
-			//Calculate confidence from source score 
-			const avgScore = res.sources.length > 0
-			   ? res.sources.reduce((sum , s) => sum + s.score, 0) / res.sources.length
-			   : 0;
-			const confidence = Math.min(Math.round(avgScore * 100 + 20), 100)
+			// Similarity of the best-matching retrieved chunk (not a confidence score).
+			const similarity = res.sources.length > 0
+				? Math.max(...res.sources.map((s) => s.similarity))
+				: undefined;
 			messages = [
 				...messages,
 				{
@@ -57,7 +56,7 @@
 						latency: res.latency_ms,
 						sources: res.sources,
 						reasoning: res.reasoning || [],
-						confidence: confidence
+						similarity
 					}
 				}
 			];

@@ -1,6 +1,4 @@
 import os
-import re
-import torch
 from openai import OpenAI
 from app.config import (
     OPENAI_API_KEY, GROK_API_KEY, BASE_MODEL_ID,
@@ -31,6 +29,7 @@ class ModelManager:
         if self.local_loaded:
             return
 
+        import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
         from peft import PeftModel
 
@@ -188,6 +187,8 @@ How can I assist you today?"""
         return response.choices[0].message.content.strip()
 
     def _generate_local(self, question: str, context: str) -> str:
+        import torch
+
         if not self.local_loaded:
             self.load_local_model()
 
@@ -205,14 +206,18 @@ Question: {question}</s>
         inputs = self.local_tokenizer(prompt, return_tensors="pt")
         input_len = inputs["input_ids"].shape[1]
 
+        # TEMPERATURE == 0 -> greedy decoding (deterministic, reproducible eval)
+        if TEMPERATURE > 0:
+            sampling = {"do_sample": True, "temperature": TEMPERATURE, "top_p": 0.9}
+        else:
+            sampling = {"do_sample": False}
+
         with torch.no_grad():
             outputs = self.local_model.generate(
                 **inputs,
                 max_new_tokens=150,
-                temperature=max(TEMPERATURE, 0.1),
-                do_sample=True,
-                top_p=0.9,
-                pad_token_id=self.local_tokenizer.eos_token_id
+                pad_token_id=self.local_tokenizer.eos_token_id,
+                **sampling,
             )
 
         response = self.local_tokenizer.decode(

@@ -1,203 +1,279 @@
 # NordicPay AI Banking Assistant
 
-A RAG-powered banking assistant that answers customer questions using constrained documentation and multiple LLM backends.
+[![tests](https://github.com/mfafore22/nordicpay-ai/actions/workflows/tests.yml/badge.svg)](https://github.com/mfafore22/nordicpay-ai/actions/workflows/tests.yml)
+
+A RAG-powered banking assistant that answers customer questions from NordicPay's own documentation, and says so when the documentation doesn't cover the question.
+
+## Evaluation results
+
+Offline evaluation on 34 hand-written questions ([evaluation/questions.jsonl](evaluation/questions.jsonl)): 28 answerable from the documents, 6 deliberately out of scope. Temperature 0, top-k 3.
+
+| Stage | Metric | Score |
+|-------|--------|-------|
+| Retrieval (FAISS, all-MiniLM-L6-v2) | Hit@1 | **78.6%** (22/28) |
+| | Hit@3 | 100% (28/28) |
+| | MRR | 0.887 |
+| Generation (Groq Llama 3.1 8B) | Answer accuracy | _run pending_ |
+| | Correct refusal rate (out of scope) | _run pending_ |
+| | False refusal rate | _run pending_ |
+| | Latency p50 / p95 | _run pending_ |
+
+**Read Hit@3 with care.** The document is currently split into only 4 chunks, so the top 3 cover 75% of the corpus and Hit@3 is close to guaranteed. Hit@1 is the meaningful number until the chunks are made smaller.
+
+**Why it's "retrieval similarity", not "confidence":** in this run, the out-of-scope question *"What is the interest rate on a NordicPay savings account?"* had a top similarity of 0.555, higher than 25 of the 28 answerable questions. A similarity score says a passage looks related, not that the answer is in it.
+
+How each metric is scored ([evaluation/scoring.py](evaluation/scoring.py)):
+
+- **Retrieval hit@k**: one of the top-k retrieved chunks contains the exact passage that answers the question.
+- **Answer accuracy**: the answer contains every required fact (e.g. `€4.90`, `24 hours`) and is not a refusal.
+- **Correct refusal rate**: the share of out-of-scope questions where the assistant said it doesn't have the information.
+- **False refusal rate**: the share of answerable questions where it refused anyway.
+
+Reproduce:
+
+```bash
+python -m evaluation.run_eval --retrieval-only   # retrieval only, no API key needed
+python -m evaluation.run_eval --model groq       # full pipeline, needs GROQ_API_KEY
+```
+
+Per-question results are saved to `evaluation/results/`.
 
 ---
 
-## 1. What Did You Build and Why?
+## 1. What did you build and why?
 
-**What:** A conversational AI assistant for banking customers that answers questions about accounts, cards, loans, and policies.
+**What:** A conversational assistant for banking customers that answers questions about accounts, cards, loans and policies.
 
-**Why:** Traditional FAQ pages require manual searching. This solution provides natural language interaction with accurate, source-cited answers from banking documentation.
+**Why:** FAQ pages make people search by hand. This gives natural-language answers with the source passages shown next to each answer.
 
 **Key capabilities:**
-- Answers questions strictly from provided documents (no hallucination)
-- Shows confidence scores and source citations
-- Supports multiple LLM backends (Groq API for speed, local fine-tuned model for privacy)
-- Handles uncertainty explicitly ("I don't have information about that")
+- Answers only from the provided documents, and says so ("I don't have information about that") when it can't. This is enforced by the system prompt, not guaranteed, which is why it is measured in the evaluation above.
+- Shows the retrieved source passages and their **retrieval similarity**.
+- Removes personal data (IBANs, card numbers, emails, phone numbers, names) before the question is processed or sent to an external LLM.
+- Supports multiple LLM backends: the Groq API for speed, and a local fine-tuned model for privacy.
 
 ---
 
-## 2. How Does the Solution Work?
+## 2. How does the solution work?
 
 ```
-User Question
+User question
      |
      v
 +--------------------+
-|   RAG Pipeline     |  --> Retrieves relevant document chunks
+|  Input guardrails  |  --> length limit, rate limit, PII redaction
 +--------------------+
      |
      v
 +--------------------+
-|   LLM Generation   |  --> Generates answer from context
+|   RAG retrieval    |  --> top-k chunks from FAISS
 +--------------------+
      |
      v
-Response + Sources + Confidence
++--------------------+
+|   LLM generation   |  --> answer from context only (temperature 0)
++--------------------+
+     |
+     v
+Answer + sources + retrieval similarity
 ```
-
-**Components:**
 
 | Component | Technology | Purpose |
 |-----------|------------|---------|
 | Frontend | SvelteKit | Chat interface with model selection |
-| Backend | FastAPI | API routing, caching, RAG pipeline |
-| Vector Store | FAISS | Semantic document search |
-| Embeddings | sentence-transformers | Local, free embeddings |
-| LLM (API) | Groq Llama 3.1 | Fast responses (2-5 seconds) |
-| LLM (Local) | TinyLlama + LoRA | Privacy-preserving, fine-tuned |
+| Backend | FastAPI | API routing, guardrails, caching, RAG pipeline |
+| Vector store | FAISS | Semantic search over document chunks |
+| Embeddings | sentence-transformers (all-MiniLM-L6-v2) | Local, free embeddings |
+| LLM (API) | Groq `llama-3.1-8b-instant` | Fast responses (2-5 seconds) |
+| LLM (local) | TinyLlama 1.1B + LoRA | Privacy-preserving, fine-tuned |
 
 **Data flow:**
-1. User submits question
-2. RAG retrieves top-3 relevant document chunks
-3. Context + question sent to selected LLM
-4. Response displayed with confidence score and sources
+1. The user submits a question (max 500 characters, max 20 requests per minute per IP).
+2. Personal data is replaced with placeholders such as `[IBAN]` and `[EMAIL]`. Retrieval, the cache and the LLM only ever see the redacted text.
+3. The RAG step retrieves the top 3 document chunks.
+4. The context and question go to the selected LLM.
+5. The answer is shown with its source passages and retrieval similarity.
+
+### What "retrieval similarity" means
+
+Each source is shown with `similarity = 1 / (1 + L2 distance)` between the question embedding and the chunk embedding. It tells you how close the best source is to the question. **It is not a confidence score for the answer.** A high similarity with a wrong answer is possible, and so is a low similarity with a right one.
 
 ---
 
-## 3. Key Technical Decisions
+## 3. Key technical decisions
 
-### Decision 1: RAG + Fine-tuning (not just one)
+### Decision 1: RAG + fine-tuning (not just one)
 
 | Approach | Chose? | Reasoning |
 |----------|--------|-----------|
 | Pure RAG | No | Relies entirely on retrieval quality |
-| Pure Fine-tuning | No | Hard to update, hallucination risk |
+| Pure fine-tuning | No | Hard to update, hallucination risk |
 | Combined | Yes | RAG provides facts, fine-tuning teaches tone/format |
 
-### Decision 2: TinyLlama 1.1B for local model
+### Decision 2: TinyLlama 1.1B for the local model
 
 - Runs on CPU (no GPU required)
 - Small enough for demonstration
-- LoRA fine-tuning keeps adapter size small (~9MB)
-- Tradeoff: Slower inference (1-5 minutes on CPU)
+- LoRA fine-tuning keeps the adapter small (~9MB)
+- Tradeoff: slow inference (1-5 minutes on CPU)
 
-### Decision 3: Groq as primary API
+### Decision 3: Groq as the primary API
 
 - Free tier available
 - Fast inference (2-5 seconds)
 - OpenAI-compatible API
-- Tradeoff: Data sent to external server
+- Tradeoff: the question is sent to an external server, which is why PII is redacted first
 
-### Decision 4: FAISS for vector store
+### Decision 4: FAISS for the vector store
 
 - No external database needed
 - Fast similarity search
 - Persists to disk
-- Tradeoff: Memory-based, not suitable for millions of documents
+- Tradeoff: in-memory, not suitable for millions of documents
 
-### Decision 5: Response caching
+### Decision 5: Temperature 0
 
-- Reduces API costs for repeated queries
-- Instant responses for cached questions
-- Cache key: hash(model + question + context)
+- The same question always gets the same answer
+- Evaluation scores are reproducible
+- Tradeoff: less varied phrasing, which doesn't matter for banking answers
+
+### Decision 6: In-memory response cache
+
+- Cuts API cost and latency for repeated questions
+- Kept in memory only, never written to disk, because questions can contain customer data
+- Entries are keyed by a SHA-256 hash of (model, redacted question, context), and only the answer is stored
 
 ---
 
-## 4. Where Can This Solution Fail?
+## 4. Security and privacy
 
-| Failure Mode | Cause | Mitigation |
+| Control | Implementation |
+|---------|----------------|
+| CORS | Only origins in `ALLOWED_ORIGINS` (default `http://localhost:5173`), no wildcard |
+| PII redaction | [app/pii.py](app/pii.py): IBAN, card number, email, phone number, and names after phrases like "my name is". Runs before retrieval, caching and the LLM call |
+| Input limits | Questions are 1-500 characters, `top_k` is 1-10 (422 otherwise) |
+| Rate limiting | 20 chat requests per minute per client IP (429 otherwise) |
+| No stored questions | The cache is memory-only and stores a hash key and the answer, never the question |
+| Error messages | Internal errors are logged server-side, and the client gets a generic message |
+
+**Limits of these controls (honest version):**
+- PII redaction uses regular expressions. It catches structured data (IBAN, card, email, phone) well, but only catches names introduced by a phrase ("my name is Anna"). A bare name in a sentence will not be caught. Production should use a trained NER model (e.g. Microsoft Presidio).
+- The rate limiter is in-process. With several workers or instances it needs Redis or an API gateway.
+- The admin endpoints (`/api/cache/clear`, `/api/rag/rebuild`) have no authentication. That is acceptable for a demo and not for production.
+
+---
+
+## 5. Where can this solution fail?
+
+| Failure mode | Cause | Mitigation |
 |--------------|-------|------------|
-| Wrong answer | Relevant document not retrieved | Confidence score warns user; increase top_k |
-| Hallucination | LLM generates beyond context | System prompt instructs strict adherence |
-| Slow response | Local model on CPU | Use Groq API; show "Thinking..." indicator |
-| Outdated info | Documents not updated | Easy document update via RAG rebuild |
-| Out of scope questions | User asks non-banking questions | Explicit "I don't have information" response |
-| API rate limits | Too many Groq requests | Caching reduces repeat calls |
+| Wrong answer | Relevant chunk not retrieved | Sources shown to the user; retrieval hit rate measured in the evaluation |
+| Answer goes beyond the documents | The LLM ignores the instruction | Strict system prompt, temperature 0, refusal rate measured in the evaluation |
+| Wrongly refuses | The answer is in the documents, but the model says it doesn't know | False refusal rate measured in the evaluation |
+| Slow response | Local model on CPU | Use the Groq API; "Thinking..." indicator |
+| Outdated info | Documents not updated | Rebuild the RAG index after editing the documents |
+| PII leak | A name or number format the regex doesn't know | Best-effort redaction; see limits above |
+| API rate limits | Too many Groq requests | Cache plus a per-IP rate limit |
 
 **Specific limitations:**
-- Local model takes 1-10 minutes on CPU (no GPU)
-- Only answers from provided documents (by design)
-- No multi-turn conversation memory (stateless)
-- No authentication (demonstration only)
+- One source document (`financial_docs/nordicpay.txt`, 24 facts). Chunks are currently large (1000 characters), so several facts share a chunk.
+- The local model takes 1-10 minutes on CPU.
+- No multi-turn conversation memory (stateless).
+- No user authentication (demonstration only).
 
 ---
 
-## 5. What Would You Do for Production?
+## 6. What would you do for production?
 
-### Immediate (Week 1-2)
-- Add authentication (OAuth/JWT)
-- GPU inference for local model (5-10 seconds vs 5-10 minutes)
-- Streaming responses for better UX
-- Logging and monitoring
-
-### Short-term (Month 1)
-- Multi-turn conversation memory
-- Hybrid search (semantic + keyword)
-- User feedback collection (thumbs up/down)
-- Rate limiting and abuse prevention
-
-### Medium-term (Month 2-3)
-- A/B testing different models
-- Fine-tune on more data (500+ examples vs current 15)
-- Query rewriting for better retrieval
-- Analytics dashboard
-
-### Security hardening
-- PII detection and removal before API calls
-- Audit logging
-- Input sanitization
-- HTTPS/TLS
+- Smaller chunks (one fact per chunk) and hybrid BM25 + FAISS retrieval, measured against the evaluation set
+- More documents and more fine-tuning examples (currently 15)
+- Online evaluation: log latency, model and a thumbs up/down for every answer; show refusal rate, latency, feedback and cost on a stats page
+- Authentication (OAuth/JWT), audit logging, HTTPS/TLS
+- NER-based PII detection
+- GPU inference for the local model, and streaming responses
 
 ---
 
-## Running the Solution
+## Running the solution
 
-### Quick Start (Docker)
+### Quick start (Docker)
 
 ```bash
 # 1. Clone and configure
-cd Op-ai
+git clone https://github.com/mfafore22/nordicpay-ai.git
+cd nordicpay-ai
 cp .env.example .env
 # Add your GROQ_API_KEY to .env
 
 # 2. Start
 docker-compose up
 
-# 3. Access
+# 3. Open
 # Frontend: http://localhost:5173
 # Backend:  http://localhost:8000
 ```
 
-### Manual Start
+### Manual start
 
 ```bash
-# Terminal 1: Backend
-cd Op-ai
+# Terminal 1: backend
+cd nordicpay-ai
+python -m venv venv
+source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 python -m uvicorn app.main:app --reload
 
-# Terminal 2: Frontend
-cd Op-ai/frontend
+# Terminal 2: frontend
+cd nordicpay-ai/frontend
 npm install
 npm run dev
 ```
 
-### Test
+To use the local fine-tuned model outside Docker, set `LORA_ADAPTER_PATH=./nordic-bank-model` in `.env`. The first request loads the model into memory and takes noticeably longer.
+
+### Tests
 
 ```bash
-# Health check
+pip install -r requirements-dev.txt
+pytest
+```
+
+The tests use fake retrieval and fake LLMs, so they run offline in about a second. GitHub Actions runs them on every push ([.github/workflows/tests.yml](.github/workflows/tests.yml)). They cover the API, PII redaction, rate limiting, input limits, CORS, the cache and the evaluation scoring.
+
+### Try the API
+
+```bash
 curl http://localhost:8000/api/health
 
-# Ask a question
 curl -X POST http://localhost:8000/api/chat \
   -H "Content-Type: application/json" \
   -d '{"question": "What is the monthly fee for Plus?", "model_id": "groq"}'
 ```
 
+### Model selection guide
+
+| Model | Speed | Best for |
+|-------|-------|----------|
+| Groq | 2-5 seconds | Demo, daily use |
+| Local LoRA | 1-10 minutes (CPU) | Privacy, offline use |
+| OpenAI | 2-5 seconds | High quality (paid) |
+
 ---
 
-## Project Structure
+## Project structure
 
 ```
-Op-ai/
+nordicpay-ai/
 ├── app/
-│   ├── main.py           # FastAPI routes
-│   ├── config.py         # Configuration
+│   ├── main.py           # FastAPI routes and guardrails
+│   ├── config.py         # Configuration and system prompt
 │   ├── model_manager.py  # LLM routing
-│   ├── rag_setup.py      # RAG pipeline
-│   └── cache.py          # Response caching
+│   ├── rag_setup.py      # RAG pipeline (FAISS)
+│   ├── pii.py            # Personal data redaction
+│   ├── rate_limit.py     # Per-IP rate limiter
+│   └── cache.py          # In-memory response cache
+├── evaluation/           # 34-question offline evaluation
+├── tests/                # pytest suite (runs in CI)
 ├── frontend/             # SvelteKit chat UI
 ├── financial_docs/       # Banking documents (RAG source)
 ├── nordic-bank-model/    # Fine-tuned LoRA adapter
@@ -208,70 +284,17 @@ Op-ai/
 
 ---
 
-## Requirements Fulfilled
+## Requirements fulfilled
 
 | Requirement | Implementation |
 |-------------|----------------|
 | Way to ask questions | SvelteKit web UI |
-| LLM usage | Groq API + Local fine-tuned model |
-| Constrained data source | 4 documents in RAG |
-| Answer source tracking | Sources with relevance % |
-| Uncertainty handling | Confidence scores + "I don't have info" |
+| LLM usage | Groq API + local fine-tuned model |
+| Constrained data source | NordicPay documentation in `financial_docs/`, retrieved with RAG |
+| Answer source tracking | Source passages with retrieval similarity |
+| Uncertainty handling | Explicit "I don't have information" refusal, measured in the evaluation |
+| Evaluation | 34-question offline evaluation with published scores |
+| Testing | pytest suite in GitHub Actions |
 | BONUS: Agent structure | Reasoning steps displayed |
-| BONUS: Prompts described | System prompt in config.py |
+| BONUS: Prompts described | System prompt in `app/config.py` |
 | BONUS: Easy to extend | Modular architecture, Docker support |
-
-## Running Without Docker (For Local Model Testing)
-
-The local fine-tuned model (TinyLlama + LoRA) requires significant CPU resources and may timeout in Docker. To test the local model, run the application directly:
-
-### Prerequisites
-
-- Python 3.10+
-- Node.js 18+
-- 8GB RAM minimum
-
-### Step 1: Update .env for Local Running
-```bash
-# Change LORA_ADAPTER_PATH to local path (not Docker path)
-LORA_ADAPTER_PATH=C:/Users/Dell/Downloads/Op-ai/nordic-bank-model
-```
-
-### Step 2: Start Backend
-```bash
-cd C:\Users\Dell\Downloads\Op-ai
-
-# Create virtual environment (first time only)
-python -m venv venv
-venv\Scripts\activate
-
-# Install dependencies (first time only)
-pip install -r requirements.txt
-
-# Start backend
-python -m uvicorn app.main:app --reload
-```
-
-### Step 3: Start Frontend
-
-Open a new terminal:
-```bash
-cd C:\Users\Dell\Downloads\Op-ai\frontend
-npm install
-npm run dev
-```
-
-### Step 4: Access Application
-
-- Frontend: http://localhost:5173
-- Backend: http://localhost:8000
-
-### Model Selection Guide
-
-| Model | Speed | Best For |
-|-------|-------|----------|
-| Groq | 2-5 seconds | Demo, daily use |
-| Local LoRA | 1-10 minutes (CPU) | Privacy, offline use |
-| OpenAI | 2-5 seconds | High quality (paid) |
-
-**Note:** First request to local model takes longer as it loads the model into memory. Subsequent requests use cached model.

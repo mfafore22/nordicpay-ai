@@ -13,16 +13,11 @@
 		return m ? m.name : id;
 	}
 
-	function getConfidenceColor(confidence: number): string {
-		if (confidence >= 70) return 'var(--success)';
-		if (confidence >= 40) return '#f59e0b';
+	// Colour hint only: how close the best retrieved chunk is to the question.
+	function getSimilarityColor(similarity: number): string {
+		if (similarity >= 0.6) return 'var(--success)';
+		if (similarity >= 0.45) return '#f59e0b';
 		return 'var(--error)';
-	}
-
-	function getConfidenceLabel(confidence: number): string {
-		if (confidence >= 70) return 'High';
-		if (confidence >= 40) return 'Medium';
-		return 'Low';
 	}
 
 	let sourcesOpen = $state(false);
@@ -57,12 +52,13 @@
 						{getModelName(message.meta.model)}
 					</span>
 
-					{#if message.meta.confidence !== undefined}
+					{#if message.meta.similarity !== undefined}
 						<span
 							class="text-[10px] px-2 py-0.5 rounded-full"
-							style="background: var(--bg-tertiary); color: {getConfidenceColor(message.meta.confidence)};"
+							style="background: var(--bg-tertiary); color: {getSimilarityColor(message.meta.similarity)};"
+							title="Retrieval similarity of the best-matching document chunk (1 / (1 + L2 distance)). It says how close the source is to the question, not how likely the answer is correct."
 						>
-							{getConfidenceLabel(message.meta.confidence)} ({message.meta.confidence}%)
+							Retrieval similarity {message.meta.similarity.toFixed(2)}
 						</span>
 					{/if}
 
@@ -139,7 +135,7 @@
 								style="background: var(--bg-tertiary); color: var(--text-secondary);"
 							>
 								<span style="color: var(--accent-light); font-weight: 600;">
-								  {(s.score * 100).toFixed(0)}%
+								  {s.similarity.toFixed(2)}
 								</span>
 								{s.text.slice(0, 120)}...
 							</div>

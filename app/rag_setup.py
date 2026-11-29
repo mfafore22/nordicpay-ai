@@ -1,17 +1,17 @@
 import os
-from langchain_community.document_loaders import DirectoryLoader
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_community.embeddings import HuggingFaceEmbeddings
-from langchain_community.vectorstores import FAISS
 from app.config import get_embedding_config, CHUNK_SIZE, CHUNK_OVERLAP, DOCUMENTS_PATH, VECTOR_STORE_PATH
 
 
 class RAGPipeline:
     def __init__(self):
+        # Heavy imports are done here, not at module level, so the API and its
+        # tests can be imported without torch / sentence-transformers installed.
+        from langchain_community.embeddings import HuggingFaceEmbeddings
+
         embedding_config = get_embedding_config()
 
         if embedding_config["backend"] == "openai":
-            from langchain.embeddings.openai import OpenAIEmbeddings
+            from langchain_openai import OpenAIEmbeddings
             self.embeddings = OpenAIEmbeddings(
                 model=embedding_config["model"],
                 openai_api_key=embedding_config["api_key"]
@@ -25,6 +25,8 @@ class RAGPipeline:
         self._load_or_build()
 
     def _load_or_build(self):
+        from langchain_community.vectorstores import FAISS
+
         if os.path.exists(VECTOR_STORE_PATH):
             print(f"Loading existing vector store from {VECTOR_STORE_PATH}")
             self.vector_store = FAISS.load_local(
@@ -36,12 +38,19 @@ class RAGPipeline:
             self.build()
 
     def build(self):
+        from langchain_community.document_loaders import DirectoryLoader, TextLoader
+        from langchain_community.vectorstores import FAISS
+        from langchain_text_splitters import RecursiveCharacterTextSplitter
+
         if not os.path.exists(DOCUMENTS_PATH):
             os.makedirs(DOCUMENTS_PATH)
             print(f"Created {DOCUMENTS_PATH} — add your .txt files there and restart.")
             return
 
-        loader = DirectoryLoader(DOCUMENTS_PATH, glob="**/*.txt")
+        loader = DirectoryLoader(
+            DOCUMENTS_PATH, glob="**/*.txt", loader_cls=TextLoader,
+            loader_kwargs={"encoding": "utf-8"},
+        )
         documents = loader.load()
 
         if not documents:
@@ -62,12 +71,22 @@ class RAGPipeline:
         print(f"Vector store saved to {VECTOR_STORE_PATH}")
 
     def retrieve(self, query, top_k=3):
+        """Return the top_k chunks with a retrieval similarity in (0, 1].
+
+        similarity = 1 / (1 + L2 distance) between the query and chunk
+        embeddings. It measures how close the chunk is to the question, NOT
+        how likely the generated answer is to be correct.
+        """
         if not self.vector_store:
             return []
         docs = self.vector_store.similarity_search_with_score(query, k=top_k)
         return [
-            {"text": doc.page_content, "score": round(float(1 / (1 + score)), 3), "source": doc.metadata.get("source", "")}
-            for doc, score in docs
+            {
+                "text": doc.page_content,
+                "similarity": round(float(1 / (1 + distance)), 3),
+                "source": doc.metadata.get("source", ""),
+            }
+            for doc, distance in docs
         ]
 
     def get_context(self, query, top_k=3):

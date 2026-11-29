@@ -1,17 +1,17 @@
-torch
-transformers
-peft
-accelerate
-langchain
-langchain-community
-langchain-openai
-langchain-text-splitters
-faiss-cpu
-sentence-transformers
-numpy
-python-dotenv
-fastapi
-uvicorn[standard]
-openai
-httpx
-groq
+# Pinned to versions verified together (Python 3.11/3.12). Unpinned langchain
+# packages drift apart and break imports, so keep these in sync when upgrading.
+torch==2.15.0
+transformers==5.24.1
+peft==0.22.0
+accelerate==1.16.0
+langchain-community==0.4.2
+langchain-openai==1.8.5
+langchain-text-splitters==1.2.0
+faiss-cpu==1.16.0
+sentence-transformers==6.3.0
+numpy==2.5.5
+python-dotenv==1.2.4
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+openai==3.60.0
+httpx==0.29.0

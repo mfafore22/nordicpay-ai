@@ -7,7 +7,8 @@ export interface Model {
 
 export interface Source {
 	text: string;
-	score: number;
+	/** Retrieval similarity in (0, 1]: 1 / (1 + L2 distance). Not answer confidence. */
+	similarity: number;
 	source: string;
 }
 
@@ -23,7 +24,7 @@ export interface MessageMeta {
 	latency: number;
 	sources: Source[];
 	reasoning?: ReasoningStep[];
-	confidence?: number;
+	similarity?: number;
 }
 
 export interface Message {
@@ -39,6 +40,7 @@ export interface ChatResponse {
 	sources: Source[];
 	reasoning?: ReasoningStep[];
 	latency_ms: number;
+	pii_redacted?: string[];
 }
 
 export interface ModelsResponse {

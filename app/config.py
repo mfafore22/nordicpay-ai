@@ -42,13 +42,26 @@ CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "200"))
 
 # Generation config
 MAX_TOKENS = 512
-TEMPERATURE = 0.7
+# 0 = deterministic (greedy) decoding. A banking assistant should give the same
+# answer to the same question, and evaluation scores must be reproducible.
+TEMPERATURE = 0.0
 
-# Cache
+# Cache (in-memory only, never written to disk)
 CACHE_TTL = 3600
 
+# Security / abuse limits
+# Comma-separated list of origins allowed to call the API from a browser.
+ALLOWED_ORIGINS = [
+    o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",") if o.strip()
+]
+MAX_QUESTION_LENGTH = int(os.getenv("MAX_QUESTION_LENGTH", "500"))
+RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "20"))
+
+# Exact refusal sentence the model is told to use (also used by the evaluation)
+REFUSAL_TEXT = "I don't have information about that."
+
 # System prompt used for all models
-SYSTEM_PROMPT = """You are NordicPay banking assistant. Answer customer questions accurately and concisely based ONLY on the provided context. If the context doesn't contain the answer, say "I don't have information about that." Be professional and helpful."""
+SYSTEM_PROMPT = """You are NordicPay banking assistant. Answer customer questions accurately and concisely based ONLY on the provided context. If the context doesn't contain the answer, say "I don't have information about that." Some personal details in the question may be replaced with placeholders such as [EMAIL] or [IBAN]; never ask the customer to repeat them. Be professional and helpful."""
 
 
 def get_available_models():
@@ -63,10 +76,10 @@ def get_available_models():
             "ready": True
         })
     
-    if GROQ_API_KEY:  # ADD THIS BLOCK
+    if GROQ_API_KEY:
         models.append({
             "id": "groq",
-            "name": "Groq Llama 3.1 70B (Free)",
+            "name": "Groq Llama 3.1 8B (Free)",
             "type": "api", 
             "ready": True
         })
@@ -87,7 +100,7 @@ def get_embedding_config():
             raise ValueError("OPENAI_API_KEY not set")
         return {
             "backend": "openai",
-            "model": OPENAI_EMBEDDING_MODELS.get(OPENAI_EMBEDDING_MODEL, "text-embedding-3-small"),
+            "model": OPENAI_EMBEDDING_MODEL.get(OPENAI_EMBEDDING_MODELS, "text-embedding-3-small"),
             "api_key": OPENAI_API_KEY
         }
     return {
