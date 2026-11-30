@@ -17,6 +17,7 @@ Results are written to evaluation/results/<name>.json.
 """
 import argparse
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -36,6 +37,9 @@ def _fmt(key, value):
 
 
 def main():
+    # Windows consoles default to cp1252 and crash on characters like "→" in answers.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="groq", help="groq | openai | local-lora")
     ap.add_argument("--top-k", type=int, default=3)

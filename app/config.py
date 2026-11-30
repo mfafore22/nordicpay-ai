@@ -9,6 +9,9 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 GROK_API_KEY = os.getenv("GROK_API_KEY", "")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 
+# Groq retires models over time; change this in .env without touching code.
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+
 
 # Embedding config
 EMBEDDING_BACKEND = os.getenv("EMBEDDING_BACKEND", "huggingface")  
@@ -79,7 +82,7 @@ def get_available_models():
     if GROQ_API_KEY:
         models.append({
             "id": "groq",
-            "name": "Groq Llama 3.1 8B (Free)",
+            "name": f"Groq {GROQ_MODEL.split('/')[-1]}",
             "type": "api", 
             "ready": True
         })

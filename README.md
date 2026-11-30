@@ -13,12 +13,14 @@ Offline evaluation on 34 hand-written questions ([evaluation/questions.jsonl](ev
 | Retrieval (FAISS, all-MiniLM-L6-v2) | Hit@1 | **78.6%** (22/28) |
 | | Hit@3 | 100% (28/28) |
 | | MRR | 0.887 |
-| Generation (Groq Llama 3.1 8B) | Answer accuracy | _run pending_ |
-| | Correct refusal rate (out of scope) | _run pending_ |
-| | False refusal rate | _run pending_ |
-| | Latency p50 / p95 | _run pending_ |
+| Generation (Groq gpt-oss-20b) | Answer accuracy | **100%** (28/28) |
+| | Correct refusal rate (out of scope) | **100%** (6/6) |
+| | False refusal rate | 0% (0/28) |
+| | Latency p50 / p95 | 5.5 s / 6.6 s |
 
 **Read Hit@3 with care.** The document is currently split into only 4 chunks, so the top 3 cover 75% of the corpus and Hit@3 is close to guaranteed. Hit@1 is the meaningful number until the chunks are made smaller.
+
+**Read 100% with care too.** The questions are close in wording to the document, and with 4 large chunks the model sees most of the document for every question, so this set is easy. Checking the answers by hand found one that passed but goes slightly beyond the source: for the €15,000 renovation loan it said collateral is required *above* €20,000, while the document only says it is not needed *below* €20,000. Next steps are harder questions (paraphrases, multi-fact, near-miss out-of-scope) and smaller chunks.
 
 **Why it's "retrieval similarity", not "confidence":** in this run, the out-of-scope question *"What is the interest rate on a NordicPay savings account?"* had a top similarity of 0.555, higher than 25 of the 28 answerable questions. A similarity score says a passage looks related, not that the answer is in it.
 
@@ -84,7 +86,7 @@ Answer + sources + retrieval similarity
 | Backend | FastAPI | API routing, guardrails, caching, RAG pipeline |
 | Vector store | FAISS | Semantic search over document chunks |
 | Embeddings | sentence-transformers (all-MiniLM-L6-v2) | Local, free embeddings |
-| LLM (API) | Groq `llama-3.1-8b-instant` | Fast responses (2-5 seconds) |
+| LLM (API) | Groq `openai/gpt-oss-20b` (set with `GROQ_MODEL`) | ~5-7 second responses |
 | LLM (local) | TinyLlama 1.1B + LoRA | Privacy-preserving, fine-tuned |
 
 **Data flow:**
@@ -120,7 +122,7 @@ Each source is shown with `similarity = 1 / (1 + L2 distance)` between the quest
 ### Decision 3: Groq as the primary API
 
 - Free tier available
-- Fast inference (2-5 seconds)
+- Fast enough for chat (~5.5 s median in the evaluation; gpt-oss is a reasoning model, so it thinks before answering)
 - OpenAI-compatible API
 - Tradeoff: the question is sent to an external server, which is why PII is redacted first
 
@@ -254,7 +256,7 @@ curl -X POST http://localhost:8000/api/chat \
 
 | Model | Speed | Best for |
 |-------|-------|----------|
-| Groq | 2-5 seconds | Demo, daily use |
+| Groq | ~5-7 seconds | Demo, daily use |
 | Local LoRA | 1-10 minutes (CPU) | Privacy, offline use |
 | OpenAI | 2-5 seconds | High quality (paid) |
 

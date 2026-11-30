@@ -1,7 +1,7 @@
 import os
 from openai import OpenAI
 from app.config import (
-    OPENAI_API_KEY, GROK_API_KEY, BASE_MODEL_ID,
+    OPENAI_API_KEY, GROK_API_KEY, GROQ_MODEL, BASE_MODEL_ID,
     LORA_ADAPTER_PATH, MAX_TOKENS, TEMPERATURE, SYSTEM_PROMPT
 )
 
@@ -179,7 +179,7 @@ How can I assist you today?"""
         ]
 
         response = self.groq_client.chat.completions.create(
-            model="llama-3.1-8b-instant",
+            model=GROQ_MODEL,
             messages=messages,
             max_tokens=MAX_TOKENS,
             temperature=TEMPERATURE
