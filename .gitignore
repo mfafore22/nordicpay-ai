@@ -26,3 +26,8 @@ response_cache.json
 
 # Test artifacts
 .pytest_cache/
+
+# Quantized / merged local models (large; rebuild with scripts/)
+models/
+*.gguf
+tools/

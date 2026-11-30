@@ -51,11 +51,14 @@ class ModelManager:
 
         adapter_config_path = os.path.join(LORA_ADAPTER_PATH, "adapter_config.json")
         
-        if os.path.exists(adapter_config_path):
-            print(f"✅ Loading LoRA adapter...")
-            self.local_model = PeftModel.from_pretrained(base, LORA_ADAPTER_PATH)
-        else:
-            self.local_model = base
+        # Fail loudly: silently falling back to the base model would make the
+        # "fine-tuned" option (and its evaluation scores) quietly wrong.
+        if not os.path.exists(adapter_config_path):
+            raise FileNotFoundError(
+                f"LoRA adapter not found at '{LORA_ADAPTER_PATH}'. Set LORA_ADAPTER_PATH in .env."
+            )
+        print(f"Loading LoRA adapter from {LORA_ADAPTER_PATH}...")
+        self.local_model = PeftModel.from_pretrained(base, LORA_ADAPTER_PATH)
 
         self.local_model.eval()
         self.local_loaded = True

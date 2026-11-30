@@ -35,7 +35,7 @@ OPENAI_EMBEDDING_MODELS = os.getenv("OPENAI_EMBEDDING_MODEL", "small")
 
 #Local model config
 BASE_MODEL_ID = os.getenv("BASE_MODEL_ID", "TinyLlama/TinyLlama-1.1B-Chat-v1.0")
-LORA_ADAPTER_PATH = os.getenv("LORA_ADAPTER_PATH", "../nordic-bank-model")
+LORA_ADAPTER_PATH = os.getenv("LORA_ADAPTER_PATH", "./nordic-bank-model")
 
 # RAG config
 DOCUMENTS_PATH = "./financial_docs"
