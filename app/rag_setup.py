@@ -40,7 +40,9 @@ class RAGPipeline:
     def build(self):
         from langchain_community.document_loaders import DirectoryLoader, TextLoader
         from langchain_community.vectorstores import FAISS
-        from langchain_text_splitters import RecursiveCharacterTextSplitter
+        from langchain_core.documents import Document
+
+        from app.chunking import split_into_facts
 
         if not os.path.exists(DOCUMENTS_PATH):
             os.makedirs(DOCUMENTS_PATH)
@@ -59,11 +61,12 @@ class RAGPipeline:
 
         print(f"Loaded {len(documents)} documents")
 
-        splitter = RecursiveCharacterTextSplitter(
-            chunk_size=CHUNK_SIZE,
-            chunk_overlap=CHUNK_OVERLAP
-        )
-        chunks = splitter.split_documents(documents)
+        # One chunk per fact (paragraph); see app/chunking.py.
+        chunks = [
+            Document(page_content=fact, metadata=doc.metadata)
+            for doc in documents
+            for fact in split_into_facts(doc.page_content, CHUNK_SIZE, CHUNK_OVERLAP)
+        ]
         print(f"Split into {len(chunks)} chunks")
 
         self.vector_store = FAISS.from_documents(chunks, self.embeddings)
