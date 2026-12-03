@@ -10,19 +10,36 @@ Offline evaluation on 34 hand-written questions ([evaluation/questions.jsonl](ev
 
 | Stage | Metric | Score |
 |-------|--------|-------|
-| Retrieval (FAISS, all-MiniLM-L6-v2) | Hit@1 | **78.6%** (22/28) |
+| Retrieval (FAISS, all-MiniLM-L6-v2) | Hit@1 | **89.3%** (25/28) |
 | | Hit@3 | 100% (28/28) |
-| | MRR | 0.887 |
+| | MRR | 0.946 |
 | Generation (Groq gpt-oss-20b) | Answer accuracy | **100%** (28/28) |
 | | Correct refusal rate (out of scope) | **100%** (6/6) |
 | | False refusal rate | 0% (0/28) |
-| | Latency p50 / p95 | 5.5 s / 6.6 s |
+| | Latency p50 / p95 | 0.5 s / 2.5 s |
 
-**Read Hit@3 with care.** The document is currently split into only 4 chunks, so the top 3 cover 75% of the corpus and Hit@3 is close to guaranteed. Hit@1 is the meaningful number until the chunks are made smaller.
+### What changed with one-fact-per-chunk
 
-**Read 100% with care too.** The questions are close in wording to the document, and with 4 large chunks the model sees most of the document for every question, so this set is easy. Checking the answers by hand found one that passed but goes slightly beyond the source: for the €15,000 renovation loan it said collateral is required *above* €20,000, while the document only says it is not needed *below* €20,000. Next steps are harder questions (paraphrases, multi-fact, near-miss out-of-scope) and smaller chunks.
+The document used to be cut every 1,000 characters (4 chunks, ~6 facts each). It is now split on paragraph breaks, one fact per chunk (24 chunks, [app/chunking.py](app/chunking.py)). Same questions, same model:
 
-**Why it's "retrieval similarity", not "confidence":** in this run, the out-of-scope question *"What is the interest rate on a NordicPay savings account?"* had a top similarity of 0.555, higher than 25 of the 28 answerable questions. A similarity score says a passage looks related, not that the answer is in it.
+| Metric | 4 large chunks | 24 one-fact chunks |
+|--------|----------------|--------------------|
+| Retrieval Hit@1 | 78.6% | **89.3%** |
+| Retrieval MRR | 0.887 | **0.946** |
+| Hit@3 | 100%, but top 3 of 4 chunks = 75% of the document | 100%, top 3 of 24 chunks |
+| Groq answer accuracy | 100% | 100% |
+| Groq latency p50 / p95 | 5.5 s / 6.6 s | 0.5 s / 2.5 s |
+| Prompt size per question | ~550-850 tokens | ~120-250 tokens |
+
+Two notes on these numbers:
+- Part of the latency drop is the shorter prompt, and part is likely lower load on Groq on the day of the run, so read it as "much faster", not exactly 10x.
+- Checking answers by hand: with large chunks, one passing answer went beyond the source (for a €15,000 renovation loan it said collateral is required *above* €20,000, which the document never says). With one fact per chunk it now answers only what the document states.
+
+The 3 questions where the right fact ranked second (#3, #4, #6) are about account types; several chunks mention Basic/Plus/Premium and compete. All three are still in the top 3.
+
+**Read 100% with care.** The questions are close in wording to the document, so this set is easy. Next steps are harder questions (paraphrases, multi-fact, near-miss out-of-scope).
+
+**Why it's "retrieval similarity", not "confidence":** in this run, the out-of-scope question *"What is the interest rate on a NordicPay savings account?"* had a top similarity of 0.586, higher than 10 of the 28 answerable questions (with the old large chunks: higher than 25 of 28). A similarity score says a passage looks related, not that the answer is in it.
 
 How each metric is scored ([evaluation/scoring.py](evaluation/scoring.py)):
 
@@ -86,8 +103,8 @@ Answer + sources + retrieval similarity
 | Backend | FastAPI | API routing, guardrails, caching, RAG pipeline |
 | Vector store | FAISS | Semantic search over document chunks |
 | Embeddings | sentence-transformers (all-MiniLM-L6-v2) | Local, free embeddings |
-| LLM (API) | Groq `openai/gpt-oss-20b` (set with `GROQ_MODEL`) | ~5-7 second responses |
-| LLM (local) | TinyLlama 1.1B + LoRA | Privacy-preserving, fine-tuned |
+| LLM (API) | Groq `openai/gpt-oss-20b` (set with `GROQ_MODEL`) | ~0.5-2.5 s responses |
+| LLM (local) | TinyLlama 1.1B + LoRA | Privacy-preserving, fine-tuned (experimental) |
 
 **Data flow:**
 1. The user submits a question (max 500 characters, max 20 requests per minute per IP).
@@ -117,12 +134,12 @@ Each source is shown with `similarity = 1 / (1 + L2 distance)` between the quest
 - Runs on CPU (no GPU required)
 - Small enough for demonstration
 - LoRA fine-tuning keeps the adapter small (~9MB)
-- Tradeoff: slow inference (1-5 minutes on CPU)
+- Tradeoff: slow and weak on CPU (see "Local model status" below)
 
 ### Decision 3: Groq as the primary API
 
 - Free tier available
-- Fast enough for chat (~5.5 s median in the evaluation; gpt-oss is a reasoning model, so it thinks before answering)
+- Fast: ~0.5 s median in the evaluation
 - OpenAI-compatible API
 - Tradeoff: the question is sent to an external server, which is why PII is redacted first
 
@@ -178,16 +195,26 @@ Each source is shown with `similarity = 1 / (1 + L2 distance)` between the quest
 | API rate limits | Too many Groq requests | Cache plus a per-IP rate limit |
 
 **Specific limitations:**
-- One source document (`financial_docs/nordicpay.txt`, 24 facts). Chunks are currently large (1000 characters), so several facts share a chunk.
-- The local model takes 1-10 minutes on CPU.
+- One source document (`financial_docs/nordicpay.txt`, 24 facts, one chunk per fact).
+- The local model is slow on CPU and its answers are not reliable yet (see below).
 - No multi-turn conversation memory (stateless).
 - No user authentication (demonstration only).
 
 ---
 
+### Local model status (work in progress)
+
+The fine-tuned TinyLlama model is the privacy option: nothing leaves the machine. It is not production-ready yet, and it is not part of the evaluation scores above.
+
+- **Speed:** loaded with transformers in float32 it needs ~4.4 GB of RAM, so on an 8 GB laptop it swaps and takes minutes per answer. Merged with the LoRA adapter and quantized to 4-bit GGUF (636 MB, [scripts/merge_lora.py](scripts/merge_lora.py) + llama.cpp), it answers in **6-10 s** on a 2015 laptop CPU (i5-6300U), with one-fact chunks.
+- **Quality:** answers are not reliable. In a smoke test it gave the Premium price for a Plus question and drifted into a `Question: ... Answer: ...` layout, which suggests the prompt format used in fine-tuning differs from the one the app sends. Next step: match the training format, then run the 34-question evaluation on it.
+- The quantized model is not yet wired into the app; the app's "local" option still uses transformers.
+
+---
+
 ## 6. What would you do for production?
 
-- Smaller chunks (one fact per chunk) and hybrid BM25 + FAISS retrieval, measured against the evaluation set
+- Hybrid BM25 + FAISS retrieval, measured against the evaluation set
 - More documents and more fine-tuning examples (currently 15)
 - Online evaluation: log latency, model and a thumbs up/down for every answer; show refusal rate, latency, feedback and cost on a stats page
 - Authentication (OAuth/JWT), audit logging, HTTPS/TLS
@@ -256,8 +283,8 @@ curl -X POST http://localhost:8000/api/chat \
 
 | Model | Speed | Best for |
 |-------|-------|----------|
-| Groq | ~5-7 seconds | Demo, daily use |
-| Local LoRA | 1-10 minutes (CPU) | Privacy, offline use |
+| Groq | ~0.5-2.5 seconds | Demo, daily use |
+| Local LoRA | minutes (transformers, CPU) | Privacy, offline use (experimental) |
 | OpenAI | 2-5 seconds | High quality (paid) |
 
 ---
