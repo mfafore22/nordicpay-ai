@@ -42,6 +42,8 @@ DOCUMENTS_PATH = "./financial_docs"
 VECTOR_STORE_PATH = "./faiss_index"
 CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "1000"))
 CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "200"))
+# How chunks are ranked: "faiss" (meaning), "bm25" (keywords) or "hybrid" (both, fused by rank)
+RETRIEVAL_MODE = os.getenv("RETRIEVAL_MODE", "faiss")
 
 # Generation config
 MAX_TOKENS = 512

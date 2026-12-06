@@ -1,5 +1,9 @@
 import os
-from app.config import get_embedding_config, CHUNK_SIZE, CHUNK_OVERLAP, DOCUMENTS_PATH, VECTOR_STORE_PATH
+from app.config import (
+    get_embedding_config, CHUNK_SIZE, CHUNK_OVERLAP, DOCUMENTS_PATH, VECTOR_STORE_PATH, RETRIEVAL_MODE,
+)
+
+RETRIEVAL_MODES = ("faiss", "bm25", "hybrid")
 
 
 class RAGPipeline:
@@ -23,6 +27,7 @@ class RAGPipeline:
 
         self.vector_store = None
         self._load_or_build()
+        self._build_keyword_index()
 
     def _load_or_build(self):
         from langchain_community.vectorstores import FAISS
@@ -72,24 +77,55 @@ class RAGPipeline:
         self.vector_store = FAISS.from_documents(chunks, self.embeddings)
         self.vector_store.save_local(VECTOR_STORE_PATH)
         print(f"Vector store saved to {VECTOR_STORE_PATH}")
+        self._build_keyword_index()
 
-    def retrieve(self, query, top_k=3):
-        """Return the top_k chunks with a retrieval similarity in (0, 1].
+    def _build_keyword_index(self):
+        """BM25 index over the same chunks FAISS holds (same order as self.chunks)."""
+        from app.hybrid import BM25Index
 
-        similarity = 1 / (1 + L2 distance) between the query and chunk
-        embeddings. It measures how close the chunk is to the question, NOT
-        how likely the generated answer is to be correct.
+        self.chunks = list(self.vector_store.docstore._dict.values()) if self.vector_store else []
+        self.bm25 = BM25Index([c.page_content for c in self.chunks])
+
+    def retrieve(self, query, top_k=3, mode=None):
+        """Return the top_k chunks, ranked by FAISS, BM25 or both (hybrid).
+
+        Each result carries a retrieval similarity in (0, 1]:
+        1 / (1 + L2 distance) between the query and chunk embeddings, also in
+        bm25/hybrid mode. It measures how close the chunk is to the question,
+        NOT how likely the generated answer is to be correct.
         """
-        if not self.vector_store:
+        from app.hybrid import reciprocal_rank_fusion
+
+        mode = mode or RETRIEVAL_MODE
+        if mode not in RETRIEVAL_MODES:
+            raise ValueError(f"Unknown retrieval mode: {mode}")
+        if not self.vector_store or not self.chunks:
             return []
-        docs = self.vector_store.similarity_search_with_score(query, k=top_k)
+
+        # The corpus is small, so score every chunk with FAISS (cheap) and
+        # keep the similarity for display whatever ranking is used.
+        by_text = {c.page_content: i for i, c in enumerate(self.chunks)}
+        hits = self.vector_store.similarity_search_with_score(query, k=len(self.chunks))
+        faiss_rank, similarity = [], {}
+        for doc, distance in hits:
+            i = by_text[doc.page_content]
+            faiss_rank.append(i)
+            similarity[i] = round(float(1 / (1 + distance)), 3)
+
+        if mode == "faiss":
+            order = faiss_rank
+        elif mode == "bm25":
+            order = self.bm25.ranked(query)
+        else:
+            order = reciprocal_rank_fusion([faiss_rank, self.bm25.ranked(query)])
+
         return [
             {
-                "text": doc.page_content,
-                "similarity": round(float(1 / (1 + distance)), 3),
-                "source": doc.metadata.get("source", ""),
+                "text": self.chunks[i].page_content,
+                "similarity": similarity.get(i, 0.0),
+                "source": self.chunks[i].metadata.get("source", ""),
             }
-            for doc, distance in docs
+            for i in order[:top_k]
         ]
 
     def get_context(self, query, top_k=3):

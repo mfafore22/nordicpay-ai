@@ -21,7 +21,7 @@ import sys
 import time
 from pathlib import Path
 
-from app.config import MAX_TOKENS, TEMPERATURE
+from app.config import MAX_TOKENS, RETRIEVAL_MODE, TEMPERATURE
 from app.pii import redact
 from evaluation.scoring import answer_is_correct, is_refusal, load_questions, retrieval_rank, summarize
 
@@ -43,6 +43,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="groq", help="groq | openai | local-lora")
     ap.add_argument("--top-k", type=int, default=3)
+    ap.add_argument("--retriever", choices=["faiss", "bm25", "hybrid"], default=None,
+                    help="ranking method (default: RETRIEVAL_MODE from config)")
     ap.add_argument("--retrieval-only", action="store_true", help="skip the LLM, score retrieval only")
     args = ap.parse_args()
 
@@ -61,7 +63,7 @@ def main():
         row = {"id": item["id"], "category": item["category"], "question": item["question"], "answerable": answerable}
 
         t0 = time.time()
-        sources = rag.retrieve(question, args.top_k)
+        sources = rag.retrieve(question, args.top_k, mode=args.retriever)
         chunks = [s["text"] for s in sources]
         row["top_similarity"] = sources[0]["similarity"] if sources else None
         if answerable:
@@ -81,8 +83,9 @@ def main():
         rows.append(row)
 
     summary = summarize(rows)
-    name = "retrieval" if args.retrieval_only else args.model
-    summary.update({"model": None if args.retrieval_only else args.model, "top_k": args.top_k,
+    retriever = args.retriever or RETRIEVAL_MODE
+    name = f"retrieval_{retriever}" if args.retrieval_only else args.model
+    summary.update({"model": None if args.retrieval_only else args.model, "top_k": args.top_k, "retriever": retriever,
                     "temperature": TEMPERATURE, "max_tokens": MAX_TOKENS})
 
     RESULTS_DIR.mkdir(exist_ok=True)
