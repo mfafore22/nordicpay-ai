@@ -13,6 +13,7 @@ from app.config import (
     CACHE_TTL,
     MAX_QUESTION_LENGTH,
     RATE_LIMIT_PER_MINUTE,
+    RETRIEVAL_MODE,
     get_available_models,
 )
 from app.pii import redact
@@ -69,7 +70,7 @@ app.add_middleware(
 
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_LENGTH)
-    model_id: str = "local-lora"
+    model_id: str = "groq"
     use_rag: bool = True
     top_k: int = Field(default=3, ge=1, le=10)
 
@@ -95,39 +96,57 @@ class ChatResponse(BaseModel):
 @app.post("/api/chat", response_model=ChatResponse, dependencies=[Depends(rate_limit)])
 async def chat(req: ChatRequest, rag=Depends(get_rag), models=Depends(get_models)):
     start = time.time()
+    steps = []  # what actually happened for this request, shown in the UI
+
+    def add_step(action: str, detail: str):
+        steps.append({"step": len(steps) + 1, "action": action, "detail": detail})
 
     # 1. Strip personal data first. Nothing below this line (retrieval, cache,
     #    LLM API, logs) ever sees the raw question.
     question, pii_types = redact(req.question)
-    pii_step = []
     if pii_types:
-        pii_step = [{"step": 0, "action": "Removed personal data",
-                     "detail": f"Redacted before processing: {', '.join(pii_types)}"}]
+        add_step("Removed personal data", f"Redacted before processing: {', '.join(pii_types)}")
 
     is_greeting = question.lower().strip().rstrip("!?.") in GREETINGS
 
     # 2. Retrieval
     context = ""
     sources = []
-    if req.use_rag and not is_greeting:
+    if is_greeting:
+        add_step("Greeting detected", "Skipped document search")
+    elif req.use_rag:
+        t = time.time()
         sources = rag.retrieve(question, req.top_k)
         context = "\n".join(s["text"] for s in sources)
+        best = max((s["similarity"] for s in sources), default=0)
+        add_step(
+            "Searched documents",
+            f"{len(sources)} passages via {RETRIEVAL_MODE}, best similarity {best:.2f}, "
+            f"{int((time.time() - t) * 1000)} ms",
+        )
+    else:
+        add_step("Document search off", "Answering without context")
+
+    def respond(answer: str, from_cache: bool):
+        return ChatResponse(
+            answer=answer,
+            model_used=req.model_id,
+            from_cache=from_cache,
+            sources=sources,
+            reasoning=steps,
+            latency_ms=int((time.time() - start) * 1000),
+            pii_redacted=pii_types,
+        )
 
     # 3. Cache
     if not is_greeting:
         cached = cache.get(req.model_id, question, context)
         if cached:
-            return ChatResponse(
-                answer=cached,
-                model_used=req.model_id,
-                from_cache=True,
-                sources=sources,
-                reasoning=pii_step + [{"step": 1, "action": "Cache hit", "detail": "Returning cached response"}],
-                latency_ms=int((time.time() - start) * 1000),
-                pii_redacted=pii_types,
-            )
+            add_step("Cache hit", "Same question and passages seen before; no model call")
+            return respond(cached, from_cache=True)
 
     # 4. Generate
+    t = time.time()
     try:
         result = models.generate(req.model_id, question, context)
     except ValueError as e:
@@ -136,24 +155,15 @@ async def chat(req: ChatRequest, rag=Depends(get_rag), models=Depends(get_models
         logger.exception("Generation failed for model %s", req.model_id)
         raise HTTPException(status_code=502, detail="Generation failed. Please try again.")
 
-    if isinstance(result, dict):
-        answer = result["answer"]
-        reasoning = result.get("reasoning", [])
-    else:
-        answer, reasoning = result, []
+    answer = result["answer"] if isinstance(result, dict) else result
 
-    if not is_greeting:
+    if is_greeting:
+        add_step("Sent welcome message", "No model call")
+    else:
+        add_step("Generated answer", f"{req.model_id}, {int((time.time() - t) * 1000)} ms")
         cache.set(req.model_id, question, context, answer)
 
-    return ChatResponse(
-        answer=answer,
-        model_used=req.model_id,
-        from_cache=False,
-        sources=sources,
-        reasoning=pii_step + reasoning,
-        latency_ms=int((time.time() - start) * 1000),
-        pii_redacted=pii_types,
-    )
+    return respond(answer, from_cache=False)
 
 
 @app.get("/api/models")

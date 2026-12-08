@@ -88,52 +88,10 @@ I'm here to help you with:
 How can I assist you today?"""
 
     def generate(self, model_id: str, question: str, context: str) -> dict:
-        """Generate response with reasoning steps"""
-        
-        reasoning_steps = []
-        
-        # Step 1: Analyze question
-        reasoning_steps.append({
-            "step": 1,
-            "action": "Analyzing question",
-            "detail": f"Received: '{question}'"
-        })
-        
-        # Step 2: Check if greeting
+        """Route the question to the selected model and return its answer."""
         if self._is_greeting(question):
-            reasoning_steps.append({
-                "step": 2,
-                "action": "Detected greeting",
-                "detail": "Responding with welcome message"
-            })
-            return {
-                "answer": self._handle_greeting(),
-                "reasoning": reasoning_steps,
-                "used_context": False
-            }
-        
-        # Step 3: Check context relevance
-        reasoning_steps.append({
-            "step": 2,
-            "action": "Retrieving context",
-            "detail": f"Found {len(context)} characters of relevant information"
-        })
-        
-        # Step 4: Select model
-        reasoning_steps.append({
-            "step": 3,
-            "action": "Selecting model",
-            "detail": f"Using {model_id}"
-        })
-        
-        # Step 5: Generate
-        reasoning_steps.append({
-            "step": 4,
-            "action": "Generating response",
-            "detail": "Processing with LLM..."
-        })
-        
-        # Route to correct model
+            return {"answer": self._handle_greeting(), "used_context": False}
+
         if model_id == "openai":
             answer = self._generate_openai(question, context)
         elif model_id == "groq":
@@ -142,18 +100,8 @@ How can I assist you today?"""
             answer = self._generate_local(question, context)
         else:
             raise ValueError(f"Unknown model: {model_id}")
-        
-        reasoning_steps.append({
-            "step": 5,
-            "action": "Response complete",
-            "detail": f"Generated {len(answer)} characters"
-        })
-        
-        return {
-            "answer": answer,
-            "reasoning": reasoning_steps,
-            "used_context": True
-        }
+
+        return {"answer": answer, "used_context": True}
 
     def _generate_openai(self, question: str, context: str) -> str:
         if not self.openai_client:

@@ -83,3 +83,24 @@ def test_health(client):
     r = client.get("/api/health")
     assert r.status_code == 200
     assert r.json()["status"] == "ok"
+
+
+def test_steps_describe_what_really_happened(client):
+    steps = ask(client, "My email is a@b.com, what does Plus cost?").json()["reasoning"]
+    actions = [s["action"] for s in steps]
+    assert actions == ["Removed personal data", "Searched documents", "Generated answer"]
+    assert [s["step"] for s in steps] == [1, 2, 3]
+    assert "EMAIL" in steps[0]["detail"]
+    assert "best similarity 0.71" in steps[1]["detail"]
+    assert "groq" in steps[2]["detail"]
+
+
+def test_steps_report_cache_hit(client):
+    ask(client)
+    actions = [s["action"] for s in ask(client).json()["reasoning"]]
+    assert actions == ["Searched documents", "Cache hit"]
+
+
+def test_default_model_is_groq(client, fake_models):
+    client.post("/api/chat", json={"question": "fees?"})
+    assert fake_models.calls[0]["model_id"] == "groq"

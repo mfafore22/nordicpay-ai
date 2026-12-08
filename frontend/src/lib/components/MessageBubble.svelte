@@ -84,7 +84,7 @@
 							class="text-[10px] px-2 py-0.5 rounded-full cursor-pointer transition-colors"
 							style="background: var(--bg-tertiary); color: var(--text-muted);"
 						>
-							{reasoningOpen ? 'Hide' : 'Show'} reasoning
+							{reasoningOpen ? 'Hide' : 'Show'} steps
 						</button>
 					{/if}
 
@@ -102,7 +102,7 @@
 				{#if reasoningOpen && message.meta.reasoning && message.meta.reasoning.length > 0}
 					<div class="mt-2 ml-1 space-y-1">
 						<div class="text-[10px] font-semibold mb-1" style="color: var(--text-muted);">
-							Reasoning Steps:
+							Pipeline steps:
 						</div>
 						{#each message.meta.reasoning as r}
 							<div

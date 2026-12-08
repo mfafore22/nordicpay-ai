@@ -29,7 +29,7 @@ class FakeModels:
         if model_id not in {"groq", "openai", "local-lora"}:
             raise ValueError(f"Unknown model: {model_id}")
         self.calls.append({"model_id": model_id, "question": question, "context": context})
-        return {"answer": f"answer #{len(self.calls)}", "reasoning": []}
+        return {"answer": f"answer #{len(self.calls)}", "used_context": True}
 
 
 @pytest.fixture

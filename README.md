@@ -337,6 +337,6 @@ nordicpay-ai/
 | Uncertainty handling | Explicit "I don't have information" refusal, measured in the evaluation |
 | Evaluation | 34-question offline evaluation with published scores |
 | Testing | pytest suite in GitHub Actions |
-| BONUS: Agent structure | Reasoning steps displayed |
+| BONUS: Transparent pipeline | Real per-request steps shown in the UI (PII removed, passages found, model, timings) |
 | BONUS: Prompts described | System prompt in `app/config.py` |
 | BONUS: Easy to extend | Modular architecture, Docker support |
