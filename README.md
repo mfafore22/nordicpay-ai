@@ -37,6 +37,18 @@ Two notes on these numbers:
 
 The 3 questions where the right fact ranked second (#3, #4, #6) are about account types; several chunks mention Basic/Plus/Premium and compete. All three are still in the top 3.
 
+### FAISS vs BM25 vs hybrid
+
+Keyword search (BM25) was added next to FAISS, plus a hybrid that merges both rankings with Reciprocal Rank Fusion ([app/hybrid.py](app/hybrid.py)). Same 28 answerable questions, top-3:
+
+| Retriever | Hit@1 | Hit@3 | MRR |
+|-----------|-------|-------|-----|
+| FAISS (meaning) | 89.3% | **100%** | **0.946** |
+| BM25 (keywords) | 89.3% | 92.9% | 0.911 |
+| Hybrid (RRF) | 89.3% | **100%** | 0.940 |
+
+Hybrid fixed the two keyword-heavy questions (#3 Premium price, #6 airport lounge) but ranked two others lower (#2 Plus price, #16 account opening), so it came out even. With 28 questions, one question is 3.6%, so none of these differences is strong evidence. **FAISS stays the default**; switch with `RETRIEVAL_MODE=faiss|bm25|hybrid`. Hybrid is worth re-testing once there are more documents and harder questions.
+
 **Read 100% with care.** The questions are close in wording to the document, so this set is easy. Next steps are harder questions (paraphrases, multi-fact, near-miss out-of-scope).
 
 **Why it's "retrieval similarity", not "confidence":** in this run, the out-of-scope question *"What is the interest rate on a NordicPay savings account?"* had a top similarity of 0.586, higher than 10 of the 28 answerable questions (with the old large chunks: higher than 25 of 28). A similarity score says a passage looks related, not that the answer is in it.
@@ -102,6 +114,7 @@ Answer + sources + retrieval similarity
 | Frontend | SvelteKit | Chat interface with model selection |
 | Backend | FastAPI | API routing, guardrails, caching, RAG pipeline |
 | Vector store | FAISS | Semantic search over document chunks |
+| Keyword search | BM25 (rank-bm25) | Optional, alone or fused with FAISS (`RETRIEVAL_MODE`) |
 | Embeddings | sentence-transformers (all-MiniLM-L6-v2) | Local, free embeddings |
 | LLM (API) | Groq `openai/gpt-oss-20b` (set with `GROQ_MODEL`) | ~0.5-2.5 s responses |
 | LLM (local) | TinyLlama 1.1B + LoRA | Privacy-preserving, fine-tuned (experimental) |
@@ -214,7 +227,7 @@ The fine-tuned TinyLlama model is the privacy option: nothing leaves the machine
 
 ## 6. What would you do for production?
 
-- Hybrid BM25 + FAISS retrieval, measured against the evaluation set
+- A harder evaluation set, then re-test hybrid retrieval and a reranker on it
 - More documents and more fine-tuning examples (currently 15)
 - Online evaluation: log latency, model and a thumbs up/down for every answer; show refusal rate, latency, feedback and cost on a stats page
 - Authentication (OAuth/JWT), audit logging, HTTPS/TLS
